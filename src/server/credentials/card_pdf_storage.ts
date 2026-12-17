@@ -13,6 +13,7 @@ import type {
 } from './credential_service.js';
 import { encodeQrMatrix } from './qr_matrix.js';
 import { SCHOOL_CREST_JPEG } from './school_crest.js';
+const SCHOOL_CREST_HEX = Buffer.from(SCHOOL_CREST_JPEG, 'base64').toString('hex');
 import { cardSchoolName } from './school_branding.js';
 import { crc32 } from '../utils/xlsx_zip.js';
 
@@ -207,7 +208,7 @@ async function renderCardStream(x: number, y: number, card: CardFace, printQr?: 
   if (/mar[ií]a parado de bellido/i.test(card.schoolName)) {
     commands.push('q 17.2 0 0 17.2 '+(x+10.4).toFixed(2)+' '+(y+h-26.1).toFixed(2)+' cm',
       'BI /W 96 /H 96 /BPC 8 /CS /DeviceRGB /F [/ASCIIHexDecode /DCTDecode] ID',
-      Buffer.from(SCHOOL_CREST_JPEG,'base64').toString('hex')+'>','EI Q');
+      SCHOOL_CREST_HEX+'>','EI Q');
   } else text('IE',15,20.2,6.3,'F3',white);
   text('CARNET ESTUDIANTIL', 35, 13, 5.2, 'F2', peach);
   field(card.schoolName, 35, 25, 10.2, 154, 'F3', white);
@@ -228,7 +229,7 @@ async function renderCardStream(x: number, y: number, card: CardFace, printQr?: 
       `q ${left.toFixed(2)} ${bottom.toFixed(2)} 48 69.75 re W n`,
       `${width.toFixed(2)} 0 0 ${height.toFixed(2)} ${(left+(48-width)/2).toFixed(2)} ${(bottom+(69.75-height)/2).toFixed(2)} cm`,
       `BI /W ${size.width} /H ${size.height} /BPC 8 /CS /DeviceRGB /F [/ASCIIHexDecode /DCTDecode] ID`,
-      photo.toString('hex').replace(/.{120}/g, '$&\n') + '>',
+      photo.toString('hex') + '>',
       'EI Q', '% EndStudentCardPhoto'
     );
   }

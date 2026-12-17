@@ -298,28 +298,42 @@ var SchoolCredentials = (function () {
       if (method !== 'GET') headers['Content-Type'] = 'application/json';
       if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
 
+      const retryDelays = [450, 1000, 2000];
       let response;
-      try {
-        response = await fetcher(`${path}?${query}`, {
-          method,
-          credentials: 'same-origin',
-          cache: 'no-store',
-          headers,
-          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-          signal,
-        });
-      } catch (err) {
-        throw failure(err && err.name === 'AbortError' ? 'cancelled' : 'offline', 'Sin conexión con el servicio institucional.');
-      }
-
-      if (response.status === 401) throw failure('expired', 'Tu sesión expiró.');
-      if (response.status === 403) throw failure('forbidden', 'Acceso restringido a administración vigente.');
-
       let json;
-      try {
-        json = await response.json();
-      } catch {
-        throw failure('unavailable', 'El servicio devolvió una respuesta inesperada.');
+      for (let attempt = 0; ; attempt += 1) {
+        try {
+          response = await fetcher(`${path}?${query}`, {
+            method,
+            credentials: 'same-origin',
+            cache: 'no-store',
+            headers,
+            ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+            signal,
+          });
+        } catch (err) {
+          throw failure(err && err.name === 'AbortError' ? 'cancelled' : 'offline', 'Sin conexión con el servicio institucional.');
+        }
+
+        if (response.status === 401) throw failure('expired', 'Tu sesión expiró.');
+        if (response.status === 403) throw failure('forbidden', 'Acceso restringido a administración vigente.');
+
+        const transient = response.status === 503 || response.status === 502 || response.status === 429;
+        if (transient && attempt < retryDelays.length && (!signal || !signal.aborted)) {
+          await new Promise((resolve) => setTimeout(resolve, retryDelays[attempt]));
+          continue;
+        }
+
+        try {
+          json = await response.json();
+        } catch {
+          if (attempt < retryDelays.length && (!signal || !signal.aborted)) {
+            await new Promise((resolve) => setTimeout(resolve, retryDelays[attempt]));
+            continue;
+          }
+          throw failure('unavailable', 'El servicio devolvió una respuesta inesperada.');
+        }
+        break;
       }
 
       if (!response.ok) {
@@ -1574,21 +1588,18 @@ var SchoolCredentials = (function () {
       };
       progress();
       const pending=job.cards.filter(card=>!card.done);
-      for(let start=0;start<pending.length;start+=3) {
-        const outcomes=await Promise.allSettled(pending.slice(start,start+3).map(async card=>{
-          const row=card.row;
-          try {
-            if(forceReissue && row.credential?.status==='ACTIVE') {
-              await api.reissueCredential(row.credential.id,{studentId:row.studentId,reason:'Reemisión masiva de sección',expectedVersion:row.credential.version},card.key,signal);
-            } else await api.issueCredential(row.studentId,card.key,signal,true);
-          } catch(error) {
-            if(error?.code!=='CREDENTIAL_ALREADY_ACTIVE' || forceReissue) throw error;
-          }
-          card.done=true;
-          progress();
-        }));
-        const failed=outcomes.find(result=>result.status==='rejected');
-        if(failed) throw failed.reason;
+      for(const card of pending) {
+        if(disposed || signal?.aborted) throw failure('cancelled','');
+        const row=card.row;
+        try {
+          if(forceReissue && row.credential?.status==='ACTIVE') {
+            await api.reissueCredential(row.credential.id,{studentId:row.studentId,reason:'Reemisión masiva de sección',expectedVersion:row.credential.version},card.key,signal);
+          } else await api.issueCredential(row.studentId,card.key,signal,true);
+        } catch(error) {
+          if(error?.code!=='CREDENTIAL_ALREADY_ACTIVE' || forceReissue) throw error;
+        }
+        card.done=true;
+        progress();
       }
     }
 
@@ -1614,7 +1625,7 @@ var SchoolCredentials = (function () {
           } catch (err) {
             if (disposed || err?.state === 'cancelled') return;
             job.error = err?.message || 'No se pudo generar el lote de esta sección.';
-            if (['expired', 'forbidden', 'offline', 'unavailable'].includes(err?.state)) {
+            if (['expired', 'forbidden', 'offline'].includes(err?.state)) {
               if (err?.state === 'expired' || err?.state === 'forbidden') handleError(err);
               break;
             }
